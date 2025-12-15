@@ -1,5 +1,6 @@
 import os
 import asyncio
+import time
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, HTTPException, File, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,6 +14,36 @@ load_dotenv()
 
 # Thread pool for running blocking operations
 executor = ThreadPoolExecutor(max_workers=3)
+
+# Retry configuration for rate limits
+MAX_RETRIES = 3
+INITIAL_DELAY = 5  # seconds
+MAX_DELAY = 60  # seconds
+
+def run_with_retry(func, *args, **kwargs):
+    """Run a function with exponential backoff retry on rate limit errors."""
+    last_error = None
+    delay = INITIAL_DELAY
+    
+    for attempt in range(MAX_RETRIES):
+        try:
+            return func(*args, **kwargs)
+        except Exception as e:
+            error_str = str(e).lower()
+            # Check if it's a rate limit error
+            if "429" in error_str or "resource_exhausted" in error_str or "rate" in error_str:
+                last_error = e
+                if attempt < MAX_RETRIES - 1:
+                    print(f"Rate limit hit, waiting {delay}s before retry {attempt + 2}/{MAX_RETRIES}")
+                    time.sleep(delay)
+                    delay = min(delay * 2, MAX_DELAY)  # Exponential backoff
+                continue
+            else:
+                # Not a rate limit error, raise immediately
+                raise e
+    
+    # All retries exhausted
+    raise last_error if last_error else Exception("Max retries reached")
 
 # Initialize Groq client
 groq_client = None
@@ -133,9 +164,12 @@ async def diagnose_text(input_text: InputText):
             tavily_api=tavily_api
         )
         
-        # Run blocking kickoff in thread pool to avoid asyncio conflict
+        # Run blocking kickoff in thread pool with retry logic
         loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(executor, pipeline.kickoff)
+        result = await loop.run_in_executor(
+            executor, 
+            lambda: run_with_retry(pipeline.kickoff)
+        )
         
         # Read the generated report
         report_path = "report.md"
@@ -150,9 +184,21 @@ async def diagnose_text(input_text: InputText):
             "report": report
         }
     except Exception as e:
+        error_msg = str(e)
+        # Provide user-friendly error messages
+        if "429" in error_msg or "RESOURCE_EXHAUSTED" in error_msg:
+            return {
+                "status": "error",
+                "error": "AI service is temporarily overloaded. Please try again in a few minutes."
+            }
+        elif "api_key" in error_msg.lower() or "authentication" in error_msg.lower():
+            return {
+                "status": "error",
+                "error": "AI service configuration error. Please contact support."
+            }
         return {
             "status": "error",
-            "error": str(e)
+            "error": error_msg
         }
 
 @app.post("/diagnose/pdf/", response_model=DiagnosisResponse)
@@ -198,9 +244,12 @@ async def diagnose_pdf(file: UploadFile = File(...)):
             tavily_api=tavily_api
         )
         
-        # Run blocking kickoff in thread pool to avoid asyncio conflict
+        # Run blocking kickoff in thread pool with retry logic
         loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(executor, pipeline.kickoff)
+        result = await loop.run_in_executor(
+            executor,
+            lambda: run_with_retry(pipeline.kickoff)
+        )
         
         # Read the generated report
         report_path = "report.md"
@@ -215,9 +264,21 @@ async def diagnose_pdf(file: UploadFile = File(...)):
             "report": report
         }
     except Exception as e:
+        error_msg = str(e)
+        # Provide user-friendly error messages for PDF endpoint
+        if "429" in error_msg or "RESOURCE_EXHAUSTED" in error_msg:
+            return {
+                "status": "error",
+                "error": "AI service is temporarily overloaded. Please try again in a few minutes."
+            }
+        elif "api_key" in error_msg.lower() or "authentication" in error_msg.lower():
+            return {
+                "status": "error",
+                "error": "AI service configuration error. Please contact support."
+            }
         return {
             "status": "error",
-            "error": str(e)
+            "error": error_msg
         }
 
 @app.get("/", response_class=HTMLResponse)

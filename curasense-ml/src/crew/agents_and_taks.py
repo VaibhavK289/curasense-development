@@ -7,11 +7,22 @@ from src.output_pydantic import NERValidationOutput, PreliminaryDiagnosisListOut
 
 load_dotenv()
 
-# Initialize the LLM
-llm = LLM(
-    api_key=os.getenv("GOOGLE_API_KEY"),
-    model="gemini/gemini-2.5-flash",
-)
+# Initialize the LLM - use Gemini with proper model name
+def get_llm():
+    """Get the LLM with proper configuration."""
+    google_key = os.getenv("GOOGLE_API_KEY")
+    
+    if google_key:
+        # Use Gemini 2.0 Flash - the latest stable model
+        return LLM(
+            api_key=google_key,
+            model="gemini/gemini-2.0-flash-exp",  # Latest experimental model
+            temperature=0.3,
+        )
+    
+    raise ValueError("No valid GOOGLE_API_KEY found in .env")
+
+llm = get_llm()
 
 files = {
     "agents" : "crew/config/agents.yaml",
@@ -60,13 +71,13 @@ report_writer_agent = Agent(
 ner_validation_task = Task(
     config = ner_validaton_task_config,
     agent = ner_validation_agent,
-    output_pydantic= NERValidationOutput
+    output_json= NERValidationOutput  # Use output_json for more forgiving parsing
 )
 
 preliminary_diagnosis_task = Task(
     config = preliminary_diagnose_task_config,
     agent = preliminary_diagnosis_agent,
-    output_pydantic= PreliminaryDiagnosisListOutput,
+    output_json= PreliminaryDiagnosisListOutput,  # Use output_json for more forgiving parsing
 )
 
 report_writing_task = Task(

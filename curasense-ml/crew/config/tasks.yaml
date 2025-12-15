@@ -6,11 +6,23 @@ ner_validaton_task:
     The NER output is:\n{ner_output}
 
   expected_output: >
-    As specified by the pydantic model
+    Return a valid JSON object matching this exact structure:
+    {
+      "age": "patient age as string",
+      "sex": "Male/Female/Other",
+      "history": ["list of medical history"],
+      "presenting_complaint": "main complaint",
+      "signs_and_symptoms": ["list of symptoms"],
+      "examinations_before_checkup": ["list of examinations"],
+      "vital_signs": {"key": "value"},
+      "laboratory_values": {"test_name": "result"},
+      "extra_summary": "any additional notes"
+    }
+    Ensure the JSON is complete and properly formatted with no trailing commas.
 
 preliminary_diagnose_task:
   description: >
-    Provide atleast {output_count} possible, health concerns based on {post_ner_report}
+    Provide exactly {output_count} possible health concerns based on {post_ner_report}.
     Provide a preliminary assessment of potential health concerns based on the given patient information, symptoms, 
     medical history, and clinical observations. The input data includes details such as:
     - Patient Information: Name, age, and gender.
@@ -22,7 +34,17 @@ preliminary_diagnose_task:
     further action or treatment.
 
   expected_output: >
-    A list of structured response formatted according to the Pydantic model
+    Return a valid JSON object with exactly this structure:
+    {
+      "entries": [
+        {
+          "preliminary_diagnosis": "diagnosis name",
+          "reasoning": "detailed explanation",
+          "recommendations": ["recommendation 1", "recommendation 2"]
+        }
+      ]
+    }
+    Include exactly {output_count} entries in the array. Ensure the JSON is complete and properly formatted.
 
 best_practices_task:
   description: >

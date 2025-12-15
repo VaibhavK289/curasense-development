@@ -1,5 +1,6 @@
 import os
 import json
+import re
 from pydantic import BaseModel
 from crewai import Flow
 from crewai.flow.flow import listen, start, and_
@@ -7,6 +8,71 @@ from tavily import TavilyClient
 
 from src.hugging_face_ner import process_ner_output, generate_clean_ner_report
 from src.crew.agents_and_taks import ner_validation_crew, prelim_diag_crew, report_writing_crew
+
+
+# ============================================================
+# JSON REPAIR: Fix common LLM JSON output issues
+# ============================================================
+
+def repair_json(json_str):
+    """
+    Attempt to repair malformed JSON from LLM output.
+    Common issues: truncation, missing brackets, unescaped quotes.
+    """
+    if not isinstance(json_str, str):
+        return json_str
+    
+    # Remove any markdown code block markers
+    json_str = re.sub(r'^```json\s*', '', json_str, flags=re.MULTILINE)
+    json_str = re.sub(r'^```\s*$', '', json_str, flags=re.MULTILINE)
+    json_str = json_str.strip()
+    
+    # Try parsing as-is first
+    try:
+        return json.loads(json_str)
+    except json.JSONDecodeError:
+        pass
+    
+    # Count brackets to find mismatches
+    open_braces = json_str.count('{')
+    close_braces = json_str.count('}')
+    open_brackets = json_str.count('[')
+    close_brackets = json_str.count(']')
+    
+    # Add missing closing brackets/braces
+    if open_braces > close_braces:
+        json_str += '}' * (open_braces - close_braces)
+    if open_brackets > close_brackets:
+        json_str += ']' * (open_brackets - close_brackets)
+    
+    # Try parsing again
+    try:
+        return json.loads(json_str)
+    except json.JSONDecodeError:
+        pass
+    
+    # Try to find and extract the JSON object
+    match = re.search(r'\{[\s\S]*\}', json_str)
+    if match:
+        try:
+            extracted = match.group(0)
+            # Re-balance brackets
+            open_braces = extracted.count('{')
+            close_braces = extracted.count('}')
+            open_brackets = extracted.count('[')
+            close_brackets = extracted.count(']')
+            
+            if open_braces > close_braces:
+                extracted += '}' * (open_braces - close_braces)
+            if open_brackets > close_brackets:
+                extracted += ']' * (open_brackets - close_brackets)
+            
+            return json.loads(extracted)
+        except json.JSONDecodeError:
+            pass
+    
+    # Last resort: return as string
+    return json_str
 
 
 # ============================================================
@@ -34,9 +100,21 @@ def normalize(val):
 
     # CrewOutput-like
     if hasattr(val, "raw_output"):
-        return normalize(val.raw_output)
+        raw = val.raw_output
+        # Try to repair JSON if it's a string
+        if isinstance(raw, str):
+            repaired = repair_json(raw)
+            if isinstance(repaired, (dict, list)):
+                return normalize(repaired)
+        return normalize(raw)
     if hasattr(val, "output"):
         return normalize(val.output)
+    
+    # Handle pydantic attribute
+    if hasattr(val, "pydantic"):
+        pyd = val.pydantic
+        if pyd is not None:
+            return normalize(pyd)
 
     # fallback to __dict__
     if hasattr(val, "__dict__"):
